@@ -1,19 +1,13 @@
-# Tipografía Color con Vectores — versión corregida
+# Tipografía Color — v4 SVG real
 
-Archivos listos para GitHub Pages. Sube todos estos archivos a la raíz del repositorio:
+Sube esta carpeta completa a GitHub Pages.
 
-- index.html
-- styles.css
-- app.js
-- opentype.min.js
+Para conservar el color exacto del SVG usa **OTF SVG Color REAL**.
 
-Correcciones incluidas:
+**No uses COLRv0 para reproducir el SVG tal cual:** COLRv0 no entiende un SVG completo; solo capas vectoriales simples + paleta. En muchas apps se verá negro.
 
-- Normalización automática de cada SVG a caja tipográfica 1000 x 1000.
-- Línea base fija en y=800.
-- Cajas distintas para mayúsculas, minúsculas, ascendentes y descendentes.
-- Eliminación de width/height problemáticos en SVG importados.
-- TTF SVG Color reconstruido para que no genere solo espacios vacíos.
-- COLRv0 mantiene capas de color cuando el visor lo soporta.
-
-Nota: Adobe suele mostrar mejor color usando “TTF SVG Color”. COLRv0 puede verse en negro en algunos programas aunque la fuente contenga color.
+Correcciones v4:
+- Incrusta colores CSS de `.st0`, `.st1`, etc. como atributos `fill`/`stroke` directos.
+- Elimina `<style>`, `class`, `width` y `height` internos del SVG.
+- Mantiene `viewBox` y baseline normalizada.
+- Exporta OpenType-SVG como `.otf`.
