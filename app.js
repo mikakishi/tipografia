@@ -68,6 +68,86 @@ function cleanSvgForFont(raw){
   return s.trim();
 }
 
+
+function inlineSvgStylesForFont(svgStr){
+  // Convierte <style>.st0{fill:#...}</style> + class="st0" en atributos directos.
+  // Esto es obligatorio: muchas apps NO leen CSS dentro de fuentes SVG.
+  let src=String(svgStr||"");
+
+  function parseRules(text){
+    const rules={};
+    const styleRe=/<style[^>]*>([\s\S]*?)<\/style>/gi;
+    let sm;
+    while((sm=styleRe.exec(text))){
+      const css=sm[1]||"";
+      const ruleRe=/\.([A-Za-z0-9_-]+)\s*\{([\s\S]*?)\}/g;
+      let rm;
+      while((rm=ruleRe.exec(css))){
+        const props={};
+        (rm[2]||"").split(';').forEach(part=>{
+          const i=part.indexOf(':');
+          if(i>0){
+            const k=part.slice(0,i).trim();
+            const v=part.slice(i+1).trim();
+            if(k&&v) props[k]=v;
+          }
+        });
+        rules[rm[1]]=Object.assign(rules[rm[1]]||{},props);
+      }
+    }
+    return rules;
+  }
+
+  function regexInline(text){
+    const rules=parseRules(text);
+    // quita style aunque no haya reglas válidas
+    text=text.replace(/<style[^>]*>[\s\S]*?<\/style>/gi,"");
+    text=text.replace(/\s(width|height)=(['"])[\s\S]*?\2/gi,"");
+    text=text.replace(/<metadata[\s\S]*?<\/metadata>/gi,"").replace(/<title[\s\S]*?<\/title>/gi,"").replace(/<desc[\s\S]*?<\/desc>/gi,"");
+
+    text=text.replace(/<([A-Za-z][\w:.-]*)([^>]*?)\sclass=(['"])([^'"]+)\3([^>]*?)>/g,(m,tag,before,q,cls,after)=>{
+      let attrs=before+after;
+      const add={};
+      cls.trim().split(/\s+/).forEach(c=>Object.assign(add,rules[c]||{}));
+      const allowed=["fill","stroke","stroke-width","opacity","fill-opacity","stroke-opacity","stroke-linecap","stroke-linejoin","stroke-miterlimit","fill-rule","clip-rule"];
+      allowed.forEach(k=>{
+        if(add[k]!==undefined && !new RegExp('\\s'+k+'=').test(attrs)) attrs += ` ${k}="${add[k]}"`;
+      });
+      return `<${tag}${attrs}>`;
+    });
+    return text;
+  }
+
+  // Primero intentamos DOM; si falla, usamos regex. Al final SIEMPRE hacemos regex.
+  try{
+    const doc=new DOMParser().parseFromString(src,"image/svg+xml");
+    if(!doc.querySelector("parsererror")){
+      const root=doc.querySelector("svg") || doc.documentElement;
+      const rules=parseRules(src);
+      root.querySelectorAll("[class]").forEach(el=>{
+        const classes=(el.getAttribute("class")||"").trim().split(/\s+/).filter(Boolean);
+        classes.forEach(c=>{
+          const r=rules[c]; if(!r) return;
+          ["fill","stroke","stroke-width","opacity","fill-opacity","stroke-opacity","stroke-linecap","stroke-linejoin","stroke-miterlimit","fill-rule","clip-rule"].forEach(k=>{
+            if(r[k]!==undefined && !el.hasAttribute(k)) el.setAttribute(k,r[k]);
+          });
+        });
+        el.removeAttribute("class");
+      });
+      doc.querySelectorAll("style,title,desc,metadata").forEach(n=>n.remove());
+      if(root){root.removeAttribute("width");root.removeAttribute("height");}
+      const ser=new XMLSerializer();
+      src = root && root.tagName && root.tagName.toLowerCase().endsWith("svg")
+        ? Array.from(root.childNodes).map(n=>ser.serializeToString(n)).join("")
+        : ser.serializeToString(doc);
+    }
+  }catch(e){console.warn("DOM inline falló, uso regex",e)}
+
+  return regexInline(src)
+    .replace(/\sclass=(['"])[\s\S]*?\1/gi,"")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi,"");
+}
+
 function normSvg(raw,w,h,sc,ch){
   raw=cleanSvgForFont(raw); if(!raw)return"";
   let vb=parseVB(raw);
@@ -731,8 +811,8 @@ function buildSVGColor(family){
     let gIdx=-1;
     for(let i=0;i<go.length;i++){if(go[i].unicode===cp){gIdx=i;break}}
     if(gIdx<0)return;
-    const inner=String(info.svg||"").replace(/<\?xml[^?]*\?>/g,"").replace(/<!DOCTYPE[^>]*>/g,"").replace(/<svg[^>]*>/i,"").replace(/<\/svg\s*>/i,"").trim();
-    const docStr=`<svg id="glyph${gIdx}" version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000"><rect width="0" height="0" fill="none"/>${inner}</svg>`;
+    const inner=inlineSvgStylesForFont(String(info.svg||"").replace(/<\?xml[^?]*\?>/g,"").replace(/<!DOCTYPE[^>]*>/g,""));
+    const docStr=`<svg id="glyph${gIdx}" version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" overflow="visible"><rect width="0" height="0" fill="none"/>${inner}</svg>`;
     docs.push({data:new TextEncoder().encode(docStr),sid:gIdx,eid:gIdx});
   });
 
@@ -776,19 +856,19 @@ async function doFont(mode){
   setBusy(true);prog(10);status("Generando…");
   await new Promise(r=>setTimeout(r,40));
   try{
-    let buf,suffix,ext="ttf";
+    let buf,suffix,ext="otf"; // opentype.js genera sfnt OTTO/CFF: usar .otf para que el sistema lo reconozca
     prog(30);
     if(mode==="bw"){
       buf=new Uint8Array(buildBaseFont(family,"Regular").toArrayBuffer());
-      suffix="regular";ext="ttf";
+      suffix="regular";ext="otf";
     } else if(mode==="otf"){
       // opentype.js genera OTF/CFF automáticamente (OTTO signature)
       buf=new Uint8Array(buildBaseFont(family,"Regular").toArrayBuffer());
       suffix="regular";ext="otf";
     } else if(mode==="colr"){
-      buf=buildCOLR(family);suffix="colr";ext="ttf";
+      buf=buildCOLR(family);suffix="colr-experimental";ext="otf";
     } else if(mode==="svg"){
-      buf=buildSVGColor(family);suffix="svg-color";ext="ttf";
+      buf=buildSVGColor(family);suffix="svg-color";ext="otf";
     }
     prog(90);
     // Verificar firma
